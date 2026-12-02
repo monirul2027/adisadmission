@@ -15,6 +15,7 @@ import { Download, LogOut, Search, Printer, Plus, Settings, Edit, ClipboardList,
 import { CLASS_OPTIONS, SESSION_OPTIONS, SEX_OPTIONS, RELIGION_OPTIONS, checkUserRole, cleanupUploads, getSignedUrl, normalizeClass, stripClassPrefix, uploadFile } from "@/lib/supabase-helpers";
 import { getSafeErrorMessage } from "@/lib/safe-error";
 import { compressImage } from "@/lib/image-compressor";
+import { matchesSearch } from "@/lib/admin-search";
 import { admissionFormSchema } from "@/lib/form-validation";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -250,7 +251,7 @@ const AdminDashboard = () => {
   const filteredApps = applications.filter(a => {
     const classMatch = filteredClass === "All" || normalizeClass(a.desired_class) === filteredClass;
     const sessionMatch = filteredSession === "All" || a.session === filteredSession;
-    const searchMatch = !search || a.full_name?.toLowerCase().includes(search.toLowerCase()) || a.application_id?.toLowerCase().includes(search.toLowerCase());
+    const searchMatch = matchesSearch(search, a.full_name, a.father_name, a.application_id);
     const statusMatch = filteredStatus === "All" || a.status === filteredStatus;
     return classMatch && sessionMatch && statusMatch && searchMatch;
   });
@@ -258,7 +259,7 @@ const AdminDashboard = () => {
   const filteredTests = tests.filter(t => {
     const classMatch = filteredClass === "All" || normalizeClass(t.applying_for_class) === filteredClass;
     const sessionMatch = filteredSession === "All" || t.session === filteredSession;
-    const searchMatch = !search || t.student_name?.toLowerCase().includes(search.toLowerCase()) || t.test_id?.toLowerCase().includes(search.toLowerCase());
+    const searchMatch = matchesSearch(search, t.student_name, t.father_name, t.test_id);
     const statusMatch = filteredStatus === "All" || t.status === filteredStatus;
     return classMatch && sessionMatch && statusMatch && searchMatch;
   });
@@ -451,10 +452,6 @@ const AdminDashboard = () => {
               <SelectTrigger className="w-32"><SelectValue placeholder="Status" /></SelectTrigger>
               <SelectContent><SelectItem value="All">All statuses</SelectItem><SelectItem value="Pending">Pending</SelectItem><SelectItem value="Approved">Approved</SelectItem><SelectItem value="Rejected">Rejected</SelectItem></SelectContent>
             </Select>
-            <div className="relative flex-1 sm:flex-initial">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Search..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9 w-full sm:w-56" />
-            </div>
           </div>
         </div>
 
@@ -483,6 +480,10 @@ const AdminDashboard = () => {
                 <SelectContent>{CLASS_OPTIONS.map(cls => <SelectItem key={cls} value={cls}>{cls}</SelectItem>)}</SelectContent>
               </Select>
             </div>}
+            <div className="relative mb-3">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input placeholder="Search by student name, father's name, or application no..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9 w-full sm:w-96" />
+            </div>
             <div className="overflow-x-auto rounded-lg border">
               <Table>
                 <TableHeader>
@@ -547,6 +548,10 @@ const AdminDashboard = () => {
                 <SelectContent>{CLASS_OPTIONS.map(cls => <SelectItem key={cls} value={cls}>{cls}</SelectItem>)}</SelectContent>
               </Select>
             </div>}
+            <div className="relative mb-3">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input placeholder="Search by student name, father's name, or test ID..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9 w-full sm:w-96" />
+            </div>
             <div className="overflow-x-auto rounded-lg border">
               <Table>
                 <TableHeader>
