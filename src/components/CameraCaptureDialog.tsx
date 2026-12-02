@@ -92,7 +92,7 @@ const MODE_CONFIG: Record<
     defaultTitle: "Capture Document",
     defaultDescription: "Align the full document inside the portrait frame using the rear camera, then tap Capture.",
     fileName: "document.jpg",
-    viewportClass: "aspect-[3/4] max-w-[min(340px,calc(60vh*0.75))] max-h-[60vh]",
+    viewportClass: "aspect-[3/4] max-w-[min(480px,94vw,calc(72vh*0.75))] max-h-[72vh]",
   },
   signature: {
     defaultTitle: "Capture Signature",
@@ -529,7 +529,7 @@ export default function CameraCaptureDialog({
         if (!open) handleClose();
       }}
     >
-      <DialogContent className="w-[calc(100vw-1rem)] max-w-md p-4 sm:p-6">
+      <DialogContent className={cn("w-[calc(100vw-1rem)]", mode === "document" ? "max-w-xl p-3 sm:p-5" : "max-w-md p-4 sm:p-6")}>
         <DialogHeader>
           <DialogTitle>{title || config.defaultTitle}</DialogTitle>
           <DialogDescription>{description || config.defaultDescription}</DialogDescription>
@@ -600,15 +600,15 @@ export default function CameraCaptureDialog({
               <defs>
                 <mask id="document-box-cutout">
                   <rect width="300" height="400" fill="white" />
-                  <rect x="22" y="24" width="256" height="352" rx="10" fill="black" />
+                  <rect x="12" y="14" width="276" height="372" rx="10" fill="black" />
                 </mask>
               </defs>
-              <rect width="300" height="400" fill="rgba(0, 0, 0, 0.42)" mask="url(#document-box-cutout)" />
+              <rect width="300" height="400" fill="rgba(0, 0, 0, 0.35)" mask="url(#document-box-cutout)" />
               <rect
-                x="22"
-                y="24"
-                width="256"
-                height="352"
+                x="12"
+                y="14"
+                width="276"
+                height="372"
                 rx="10"
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.45)"
@@ -617,7 +617,7 @@ export default function CameraCaptureDialog({
               />
               {/* Portrait corner alignment brackets */}
               <path
-                d="M 22 54 V 24 H 52 M 248 24 H 278 V 54 M 278 346 V 376 H 248 M 52 376 H 22 V 346"
+                d="M 12 44 V 14 H 42 M 258 14 H 288 V 44 M 288 356 V 386 H 258 M 42 386 H 12 V 356"
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.95)"
                 strokeWidth="3.5"
