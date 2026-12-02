@@ -31,6 +31,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           can_approve_reject?: boolean
           can_edit_applications?: boolean
@@ -71,6 +72,7 @@ export type Database = {
           id: string
           is_configured: boolean
         }
+        ComputedFields: never
         Insert: {
           configured_at?: string
           id?: string
@@ -110,6 +112,7 @@ export type Database = {
           village: string | null
           whatsapp_no: string | null
         }
+        ComputedFields: never
         Insert: {
           applying_for_class: string
           created_at?: string
@@ -224,6 +227,7 @@ export type Database = {
           user_id: string | null
           whatsapp_no: string | null
         }
+        ComputedFields: never
         Insert: {
           aadhar_doc_url?: string | null
           aadhar_no?: string | null
@@ -348,21 +352,22 @@ export type Database = {
         Row: {
           id: string
           setting_key: string
-          setting_value: Json
+          setting_value: NonNullable<Json>
           updated_at: string
           updated_by: string | null
         }
+        ComputedFields: never
         Insert: {
           id?: string
           setting_key: string
-          setting_value?: Json
+          setting_value?: NonNullable<Json>
           updated_at?: string
           updated_by?: string | null
         }
         Update: {
           id?: string
           setting_key?: string
-          setting_value?: Json
+          setting_value?: NonNullable<Json>
           updated_at?: string
           updated_by?: string | null
         }
@@ -376,6 +381,7 @@ export type Database = {
           sequence_type: string
           session: string
         }
+        ComputedFields: never
         Insert: {
           class_name?: string | null
           id?: string
@@ -394,7 +400,7 @@ export type Database = {
       }
       site_sections: {
         Row: {
-          content: Json
+          content: NonNullable<Json>
           created_at: string
           id: string
           is_active: boolean
@@ -404,8 +410,9 @@ export type Database = {
           title: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          content?: Json
+          content?: NonNullable<Json>
           created_at?: string
           id?: string
           is_active?: boolean
@@ -416,7 +423,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          content?: Json
+          content?: NonNullable<Json>
           created_at?: string
           id?: string
           is_active?: boolean
@@ -433,19 +440,20 @@ export type Database = {
           id: string
           key: string
           updated_at: string
-          value: Json
+          value: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           id?: string
           key: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Update: {
           id?: string
           key?: string
           updated_at?: string
-          value?: Json
+          value?: NonNullable<Json>
         }
         Relationships: []
       }
@@ -456,6 +464,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
