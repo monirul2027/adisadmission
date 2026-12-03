@@ -92,7 +92,7 @@ const MODE_CONFIG: Record<
     defaultTitle: "Capture Document",
     defaultDescription: "Align the full document inside the portrait frame using the rear camera, then tap Capture.",
     fileName: "document.jpg",
-    viewportClass: "aspect-[3/4] max-w-[min(480px,94vw,calc(72vh*0.75))] max-h-[72vh]",
+    viewportClass: "aspect-[3/4] max-w-[min(560px,98vw,calc(80vh*0.75))] max-h-[80vh]",
   },
   signature: {
     defaultTitle: "Capture Signature",
@@ -529,10 +529,21 @@ export default function CameraCaptureDialog({
         if (!open) handleClose();
       }}
     >
-      <DialogContent className={cn("w-[calc(100vw-1rem)]", mode === "document" ? "max-w-xl p-3 sm:p-5" : "max-w-md p-4 sm:p-6")}>
-        <DialogHeader>
-          <DialogTitle>{title || config.defaultTitle}</DialogTitle>
-          <DialogDescription>{description || config.defaultDescription}</DialogDescription>
+      <DialogContent
+        className={cn(
+          mode === "document"
+            ? "w-[calc(100vw-0.5rem)] max-w-2xl gap-2 p-2 sm:p-4"
+            : "w-[calc(100vw-1rem)] max-w-md p-4 sm:p-6",
+        )}
+      >
+        <DialogHeader className={mode === "document" ? "space-y-0" : undefined}>
+          <DialogTitle className={mode === "document" ? "text-base" : undefined}>
+            {title || config.defaultTitle}
+          </DialogTitle>
+          {/* Document mode keeps the instruction for screen readers only: the frame needs the space. */}
+          <DialogDescription className={mode === "document" ? "sr-only" : undefined}>
+            {description || config.defaultDescription}
+          </DialogDescription>
         </DialogHeader>
 
         <div
@@ -600,15 +611,15 @@ export default function CameraCaptureDialog({
               <defs>
                 <mask id="document-box-cutout">
                   <rect width="300" height="400" fill="white" />
-                  <rect x="12" y="14" width="276" height="372" rx="10" fill="black" />
+                  <rect x="6" y="8" width="288" height="384" rx="10" fill="black" />
                 </mask>
               </defs>
               <rect width="300" height="400" fill="rgba(0, 0, 0, 0.35)" mask="url(#document-box-cutout)" />
               <rect
-                x="12"
-                y="14"
-                width="276"
-                height="372"
+                x="6"
+                y="8"
+                width="288"
+                height="384"
                 rx="10"
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.45)"
@@ -617,7 +628,7 @@ export default function CameraCaptureDialog({
               />
               {/* Portrait corner alignment brackets */}
               <path
-                d="M 12 44 V 14 H 42 M 258 14 H 288 V 44 M 288 356 V 386 H 258 M 42 386 H 12 V 356"
+                d="M 6 38 V 8 H 36 M 264 8 H 294 V 38 M 294 362 V 392 H 264 M 36 392 H 6 V 362"
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.95)"
                 strokeWidth="3.5"
