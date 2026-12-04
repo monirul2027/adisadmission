@@ -92,7 +92,7 @@ const MODE_CONFIG: Record<
     defaultTitle: "Capture Document",
     defaultDescription: "Align the full document inside the portrait frame using the rear camera, then tap Capture.",
     fileName: "document.jpg",
-    viewportClass: "aspect-[3/4] max-w-[min(560px,98vw,calc(80vh*0.75))] max-h-[80vh]",
+    viewportClass: "flex-1 min-h-0 w-full border-neutral-800",
   },
   signature: {
     defaultTitle: "Capture Signature",
@@ -249,6 +249,7 @@ export default function CameraCaptureDialog({
   onCancel,
 }: CameraCaptureDialogProps) {
   const isPhotoMode = mode === "photo";
+  const isDocumentMode = mode === "document";
   const config = MODE_CONFIG[mode];
   const { toast } = useToast();
   const [facingMode, setFacingMode] = useState<FacingMode>(isPhotoMode ? "user" : "environment");
@@ -276,6 +277,21 @@ export default function CameraCaptureDialog({
       videoRef.current.srcObject = null;
     }
   }, []);
+
+  useEffect(() => {
+    if (!isDocumentMode || typeof document === "undefined") return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
+    document.documentElement.style.overscrollBehavior = "none";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+      document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
+    };
+  }, [isDocumentMode]);
 
   useEffect(() => {
     let active = true;
@@ -531,25 +547,25 @@ export default function CameraCaptureDialog({
     >
       <DialogContent
         className={cn(
-          mode === "document"
-            ? "w-[calc(100vw-0.5rem)] max-w-2xl gap-2 p-2 sm:p-4"
+          isDocumentMode
+            ? "fixed inset-0 left-0 top-0 translate-x-0 translate-y-0 h-[100dvh] w-screen max-w-none rounded-none sm:rounded-none border-none p-3 sm:p-4 flex flex-col justify-between gap-2 overflow-hidden touch-none overscroll-none data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0 data-[state=closed]:slide-out-to-left-0 data-[state=closed]:slide-out-to-top-0"
             : "w-[calc(100vw-1rem)] max-w-md p-4 sm:p-6",
         )}
       >
-        <DialogHeader className={mode === "document" ? "space-y-0" : undefined}>
-          <DialogTitle className={mode === "document" ? "text-base" : undefined}>
+        <DialogHeader className={isDocumentMode ? "flex-shrink-0 space-y-0 pr-8 text-left" : undefined}>
+          <DialogTitle className={isDocumentMode ? "text-base" : undefined}>
             {title || config.defaultTitle}
           </DialogTitle>
           {/* Document mode keeps the instruction for screen readers only: the frame needs the space. */}
-          <DialogDescription className={mode === "document" ? "sr-only" : undefined}>
+          <DialogDescription className={isDocumentMode ? "sr-only" : undefined}>
             {description || config.defaultDescription}
           </DialogDescription>
         </DialogHeader>
 
         <div
           className={cn(
-            "relative mx-auto w-full overflow-hidden rounded-lg border bg-neutral-950",
-            config.viewportClass,
+            "relative overflow-hidden rounded-lg border bg-neutral-950",
+            isDocumentMode ? config.viewportClass : cn("mx-auto w-full", config.viewportClass),
           )}
         >
           <video
@@ -602,40 +618,14 @@ export default function CameraCaptureDialog({
           )}
 
           {mode === "document" && (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 300 400"
-              className="pointer-events-none absolute inset-0 h-full w-full"
-              preserveAspectRatio="none"
-            >
-              <defs>
-                <mask id="document-box-cutout">
-                  <rect width="300" height="400" fill="white" />
-                  <rect x="6" y="8" width="288" height="384" rx="10" fill="black" />
-                </mask>
-              </defs>
-              <rect width="300" height="400" fill="rgba(0, 0, 0, 0.35)" mask="url(#document-box-cutout)" />
-              <rect
-                x="6"
-                y="8"
-                width="288"
-                height="384"
-                rx="10"
-                fill="none"
-                stroke="rgba(255, 255, 255, 0.45)"
-                strokeWidth="1.5"
-                strokeDasharray="6 6"
-              />
-              {/* Portrait corner alignment brackets */}
-              <path
-                d="M 6 38 V 8 H 36 M 264 8 H 294 V 38 M 294 362 V 392 H 264 M 36 392 H 6 V 362"
-                fill="none"
-                stroke="rgba(255, 255, 255, 0.95)"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <div aria-hidden="true" className="pointer-events-none absolute inset-3">
+              <div className="h-full w-full rounded-md border border-dashed border-white/40" />
+              {/* Edge-to-edge corner alignment brackets (non-distorting across any viewport ratio) */}
+              <span className="absolute left-0 top-0 h-8 w-8 rounded-tl-md border-l-[3.5px] border-t-[3.5px] border-white/95" />
+              <span className="absolute right-0 top-0 h-8 w-8 rounded-tr-md border-r-[3.5px] border-t-[3.5px] border-white/95" />
+              <span className="absolute bottom-0 left-0 h-8 w-8 rounded-bl-md border-b-[3.5px] border-l-[3.5px] border-white/95" />
+              <span className="absolute bottom-0 right-0 h-8 w-8 rounded-br-md border-b-[3.5px] border-r-[3.5px] border-white/95" />
+            </div>
           )}
 
           {mode === "signature" && (
@@ -707,8 +697,12 @@ export default function CameraCaptureDialog({
 
         <DialogFooter
           className={cn(
-            "flex-col gap-2 sm:flex-row sm:items-center sm:space-x-0",
-            isPhotoMode ? "sm:justify-between" : "sm:justify-end",
+            isDocumentMode
+              ? "flex-shrink-0 pt-2 pb-[env(safe-area-inset-bottom)] flex flex-row items-center justify-end gap-2 space-x-0"
+              : cn(
+                  "flex-col gap-2 sm:flex-row sm:items-center sm:space-x-0",
+                  isPhotoMode ? "sm:justify-between" : "sm:justify-end",
+                ),
           )}
         >
           {isPhotoMode && (
@@ -723,13 +717,19 @@ export default function CameraCaptureDialog({
               Flip Camera
             </Button>
           )}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+          <div
+            className={cn(
+              isDocumentMode
+                ? "flex w-full flex-row items-center justify-between gap-2 sm:w-auto sm:justify-end"
+                : "flex flex-col-reverse gap-2 sm:flex-row",
+            )}
+          >
             <Button
               type="button"
               variant="outline"
               onClick={handleClose}
               disabled={capturing}
-              className="min-h-10 whitespace-nowrap"
+              className={cn(isDocumentMode ? "min-h-11 px-5" : "min-h-10", "whitespace-nowrap")}
             >
               Cancel
             </Button>
@@ -737,7 +737,7 @@ export default function CameraCaptureDialog({
               type="button"
               onClick={handleCapture}
               disabled={starting || !streamReady || capturing}
-              className="min-h-10 gap-2 whitespace-nowrap"
+              className={cn(isDocumentMode ? "min-h-11 px-6" : "min-h-10", "gap-2 whitespace-nowrap")}
             >
               {capturing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
               {capturing ? "Capturing..." : "Capture"}
