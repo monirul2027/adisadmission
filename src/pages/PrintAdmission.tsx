@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, ArrowLeft } from "lucide-react";
 import { getSignedUrl, checkUserRole, normalizeClass } from "@/lib/supabase-helpers";
 import { toast } from "@/hooks/use-toast";
+import { formatISODate } from "@/lib/date-entry";
 
 const waitForImages = (container: HTMLElement): Promise<void> => {
   const imgs = Array.from(container.querySelectorAll("img"));
@@ -108,7 +109,7 @@ const PrintAdmission = () => {
               </div>
             </div>
             <p className="font-bold mt-1 text-sm">APPLICATION FORM FOR ADMISSION</p>
-            <p className="text-[9px]">Application ID: {app.application_id} | Session: {app.session || "—"} | Date: {new Date(app.created_at).toLocaleDateString()}</p>
+            <p className="text-[9px]">Application ID: {app.application_id} | Session: {app.session || "—"} | Admission Date: {formatISODate(app.admission_date)}</p>
           </div>
 
           <div className="flex gap-3 mb-3">
@@ -121,6 +122,7 @@ const PrintAdmission = () => {
                 ["Sex", app.sex],
                 ["Religion", app.religion],
                 ["Nationality", "INDIAN"],
+                ["Admission Date", formatISODate(app.admission_date)],
               ]} />
             </div>
             <div className="w-[25mm] h-[30mm] border border-black flex-shrink-0">

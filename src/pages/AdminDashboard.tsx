@@ -16,6 +16,7 @@ import { CLASS_OPTIONS, SESSION_OPTIONS, SEX_OPTIONS, RELIGION_OPTIONS, checkUse
 import { getSafeErrorMessage } from "@/lib/safe-error";
 import { compressImage } from "@/lib/image-compressor";
 import { matchesSearch } from "@/lib/admin-search";
+import { formatISODate } from "@/lib/date-entry";
 import { admissionFormSchema } from "@/lib/form-validation";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -272,6 +273,7 @@ const AdminDashboard = () => {
       "Application ID": a.application_id, "Name": a.full_name, "Father": a.father_name,
       "Class": a.desired_class, "Session": a.session || "", "DOB": a.date_of_birth,
       "Sex": a.sex, "Religion": a.religion, "Mobile": a.mobile_no,
+      "Admission Date": formatISODate(a.admission_date),
       "Village": a.present_vill || "", "P.O": a.present_po || "", "P.S": a.present_ps || "",
       "District": a.present_dist || "", "Landmark": a.landmark || "",
       "Monthly Fees": a.monthly_fees || "", "Admission Fee": a.admission_fee || "",
@@ -494,14 +496,15 @@ const AdminDashboard = () => {
                     <TableHead>Father's Name</TableHead>
                     <TableHead>Village</TableHead>
                     <TableHead>Phone Number</TableHead>
+                    <TableHead className="whitespace-nowrap">Admission Date</TableHead>
                     <TableHead>Action</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {loading ? (
-                    <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
                   ) : filteredApps.length === 0 ? (
-                    <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">No applications found.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No applications found.</TableCell></TableRow>
                   ) : filteredApps.map(app => (
                     <TableRow key={app.id}>
                       <TableCell className="font-mono text-xs">{app.application_id}{app.student_code && <div className="text-primary font-semibold">{app.student_code}</div>}</TableCell>
@@ -510,6 +513,7 @@ const AdminDashboard = () => {
                       <TableCell>{app.father_name}</TableCell>
                       <TableCell>{app.present_vill || "—"}</TableCell>
                       <TableCell>{app.mobile_no}</TableCell>
+                      <TableCell className="whitespace-nowrap">{formatISODate(app.admission_date)}</TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
                           {app.is_synced && <Badge variant="secondary" className="whitespace-nowrap">{app.is_fee_synced ? "Synced to EduNest & Fee Portal" : "Synced to EduNest"}</Badge>}

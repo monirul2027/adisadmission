@@ -171,6 +171,7 @@ export type Database = {
         Row: {
           aadhar_doc_url: string | null
           aadhar_no: string | null
+          admission_date: string
           admission_fee: string | null
           application_id: string
           birth_cert_url: string | null
@@ -231,6 +232,7 @@ export type Database = {
         Insert: {
           aadhar_doc_url?: string | null
           aadhar_no?: string | null
+          admission_date?: string
           admission_fee?: string | null
           application_id?: string
           birth_cert_url?: string | null
@@ -290,6 +292,7 @@ export type Database = {
         Update: {
           aadhar_doc_url?: string | null
           aadhar_no?: string | null
+          admission_date?: string
           admission_fee?: string | null
           application_id?: string
           birth_cert_url?: string | null

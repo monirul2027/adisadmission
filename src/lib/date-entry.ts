@@ -11,6 +11,12 @@ export function datePartsToISO(parts: DateParts, today = new Date()): string | n
   return iso <= format(today, "yyyy-MM-dd") ? iso : null;
 }
 
+/** Formats a stored calendar date (YYYY-MM-DD) as DD/MM/YYYY without any timezone conversion. */
+export function formatISODate(value: string | null | undefined): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "—";
+}
+
 export function parsePastedDate(text: string): DateParts | null {
   const match = /^(\d{2})[/-](\d{2})[/-](\d{4})$/.exec(text.trim());
   return match ? { day: match[1], month: match[2], year: match[3] } : null;
