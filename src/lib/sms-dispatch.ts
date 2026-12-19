@@ -1,7 +1,45 @@
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
+import { normalizeClass } from "@/lib/supabase-helpers";
 
 export type SmsSlot = "reminder" | "approval";
+
+export interface BulkSmsCandidate {
+  id: string;
+  application_id: string;
+  full_name: string;
+  desired_class: string;
+  session: string | null;
+  status: string;
+  mobile_no: string;
+  student_code: string | null;
+}
+
+export function toggleMultiClassFilter(current: string[], target: string): string[] {
+  if (target === "All") return ["All"];
+  if (current.includes("All")) return [target];
+  if (current.includes(target)) {
+    const next = current.filter((cls) => cls !== target);
+    return next.length === 0 ? ["All"] : next;
+  }
+  return [...current, target];
+}
+
+export function filterBulkSmsCandidates<T extends BulkSmsCandidate>(
+  candidates: T[],
+  filterSession: string,
+  filterStatus: string,
+  selectedClasses: string[],
+): T[] {
+  return candidates.filter((app) => {
+    const classMatch =
+      selectedClasses.includes("All") ||
+      selectedClasses.includes(normalizeClass(app.desired_class));
+    const sessionMatch = filterSession === "All" || app.session === filterSession;
+    const statusMatch = filterStatus === "All" || app.status === filterStatus;
+    return classMatch && sessionMatch && statusMatch;
+  });
+}
 
 export interface SmsSettings {
   id: number;

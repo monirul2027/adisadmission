@@ -6,14 +6,17 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertCircle, CheckCircle2, Clock3, Loader2, MessageSquare, Send, XCircle } from "lucide-react";
-import { SESSION_OPTIONS, normalizeClass } from "@/lib/supabase-helpers";
+import { CLASS_OPTIONS, SESSION_OPTIONS, normalizeClass } from "@/lib/supabase-helpers";
 import {
   DEFAULT_APPROVAL_TEMPLATE,
   DEFAULT_REMINDER_TEMPLATE,
   SMS_DELAY_MS,
   cleanPhoneNumber,
   dispatchBulkSms,
+  filterBulkSmsCandidates,
   renderTemplate,
+  toggleMultiClassFilter,
+  type BulkSmsCandidate,
   type BulkSmsProgress,
   type SmsItem,
   type SmsSettings,
@@ -21,16 +24,7 @@ import {
 } from "@/lib/sms-dispatch";
 import { useToast } from "@/hooks/use-toast";
 
-export interface BulkSmsCandidate {
-  id: string;
-  application_id: string;
-  full_name: string;
-  desired_class: string;
-  session: string | null;
-  status: string;
-  mobile_no: string;
-  student_code: string | null;
-}
+export type { BulkSmsCandidate };
 
 interface BulkSmsDialogProps {
   open: boolean;
@@ -38,9 +32,9 @@ interface BulkSmsDialogProps {
   applications: BulkSmsCandidate[];
   smsSettings: SmsSettings | null;
   initialSession: string;
+  initialClass: string;
   initialStatus: string;
-  initialSelectedIds: string[];
-  initialSlot: SmsSlot;
+  initialSlot?: SmsSlot;
   onComplete?: () => void;
 }
 
@@ -52,14 +46,15 @@ const BulkSmsDialog = ({
   applications,
   smsSettings,
   initialSession,
+  initialClass,
   initialStatus,
-  initialSelectedIds,
   initialSlot,
   onComplete,
 }: BulkSmsDialogProps) => {
   const [filterSession, setFilterSession] = useState(initialSession);
   const [filterStatus, setFilterStatus] = useState(initialStatus);
-  const [slot, setSlot] = useState<SmsSlot>(initialSlot);
+  const [selectedClasses, setSelectedClasses] = useState<string[]>(["All"]);
+  const [slot, setSlot] = useState<SmsSlot>(initialSlot ?? "reminder");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<BulkSmsProgress | null>(null);
   const [isRunning, setIsRunning] = useState(false);
@@ -68,20 +63,30 @@ const BulkSmsDialog = ({
 
   useEffect(() => {
     if (!open || isRunning) return;
+    const normalizedClass =
+      initialClass === "All" ? "All" : normalizeClass(initialClass) || "All";
+    const initClasses = normalizedClass === "All" ? ["All"] : [normalizedClass];
+
     setFilterSession(initialSession);
     setFilterStatus(initialStatus);
-    setSlot(initialSlot);
+    setSelectedClasses(initClasses);
+    setSlot(initialSlot ?? (initialStatus === "Approved" ? "approval" : "reminder"));
     setProgress(null);
 
+    const matching = filterBulkSmsCandidates(
+      applications,
+      initialSession,
+      initialStatus,
+      initClasses,
+    );
     const validInitial = new Set<string>();
-    for (const id of initialSelectedIds) {
-      const app = applications.find((a) => a.id === id);
-      if (app && cleanPhoneNumber(app.mobile_no)) {
-        validInitial.add(id);
+    for (const app of matching) {
+      if (cleanPhoneNumber(app.mobile_no)) {
+        validInitial.add(app.id);
       }
     }
     setSelectedIds(validInitial);
-  }, [open, isRunning, initialSession, initialStatus, initialSelectedIds, initialSlot, applications]);
+  }, [open, isRunning, initialSession, initialClass, initialStatus, initialSlot, applications]);
 
   useEffect(() => {
     if (!isRunning) return;
@@ -99,13 +104,10 @@ const BulkSmsDialog = ({
     };
   }, []);
 
-  const filteredCandidates = useMemo(() => {
-    return applications.filter((app) => {
-      const sessionMatch = filterSession === "All" || app.session === filterSession;
-      const statusMatch = filterStatus === "All" || app.status === filterStatus;
-      return sessionMatch && statusMatch;
-    });
-  }, [applications, filterSession, filterStatus]);
+  const filteredCandidates = useMemo(
+    () => filterBulkSmsCandidates(applications, filterSession, filterStatus, selectedClasses),
+    [applications, filterSession, filterStatus, selectedClasses],
+  );
 
   const validFilteredCandidates = useMemo(
     () => filteredCandidates.filter((app) => Boolean(cleanPhoneNumber(app.mobile_no))),
@@ -160,6 +162,10 @@ const BulkSmsDialog = ({
       else next.delete(id);
       return next;
     });
+  };
+
+  const handleToggleClass = (target: string) => {
+    setSelectedClasses((prev) => toggleMultiClassFilter(prev, target));
   };
 
   const selectAllVisible = () => {
@@ -364,7 +370,7 @@ const BulkSmsDialog = ({
                 Send Bulk SMS
               </DialogTitle>
               <DialogDescription>
-                Filter by session and status, pick a template slot, and check or uncheck individual applicants.
+                Filter by session, status, and one or more classes, then review recipients before sending.
               </DialogDescription>
             </DialogHeader>
 
@@ -428,6 +434,49 @@ const BulkSmsDialog = ({
               </div>
             </div>
 
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs">Class Filter</Label>
+                <span className="text-xs text-muted-foreground">
+                  {selectedClasses.includes("All")
+                    ? "All classes"
+                    : `${selectedClasses.length} class${selectedClasses.length === 1 ? "" : "es"} selected`}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter recipients by class">
+                <button
+                  type="button"
+                  onClick={() => handleToggleClass("All")}
+                  aria-pressed={selectedClasses.includes("All")}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    selectedClasses.includes("All")
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-foreground hover:bg-muted"
+                  }`}
+                >
+                  All Classes
+                </button>
+                {CLASS_OPTIONS.map((cls) => {
+                  const isActive = !selectedClasses.includes("All") && selectedClasses.includes(cls);
+                  return (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => handleToggleClass(cls)}
+                      aria-pressed={isActive}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        isActive
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-foreground hover:bg-muted"
+                      }`}
+                    >
+                      {cls}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground border-b border-border pb-2">
               <span className="tabular-nums">
                 {selectedValidRecipients.length} selected · {filteredCandidates.length} matching
@@ -460,7 +509,7 @@ const BulkSmsDialog = ({
             <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border divide-y divide-border max-h-56">
               {filteredCandidates.length === 0 ? (
                 <div className="p-6 text-center text-sm text-muted-foreground">
-                  No applications match this Session and Status filter.
+                  No applications match this Session, Class, and Status filter.
                 </div>
               ) : (
                 filteredCandidates.map((app) => {

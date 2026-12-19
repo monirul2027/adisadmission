@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
@@ -20,7 +20,6 @@ import { formatISODate } from "@/lib/date-entry";
 import { admissionFormSchema } from "@/lib/form-validation";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { Checkbox } from "@/components/ui/checkbox";
 import * as XLSX from "xlsx";
 import AdminStaffManagement from "@/components/AdminStaffManagement";
 import BulkSmsDialog, { type BulkSmsCandidate } from "@/components/BulkSmsDialog";
@@ -32,7 +31,6 @@ import {
   fetchSmsSettings,
   renderTemplate,
   type SmsSettings,
-  type SmsSlot,
 } from "@/lib/sms-dispatch";
 import type { AdminPermissionSet } from "@/lib/admin-permissions";
 
@@ -81,12 +79,12 @@ const AdminDashboard = () => {
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") || "admission");
   const [permissions, setPermissions] = useState<AdminPermissionSet | null>(null);
   const [smsSettings, setSmsSettings] = useState<SmsSettings | null>(null);
-  const [selectedAppIds, setSelectedAppIds] = useState<Set<string>>(new Set());
   const [sendingSmsId, setSendingSmsId] = useState<string | null>(null);
   const [bulkSmsOpen, setBulkSmsOpen] = useState(false);
-  const [bulkSmsInitialIds, setBulkSmsInitialIds] = useState<string[]>([]);
-  const [bulkSmsInitialSlot, setBulkSmsInitialSlot] = useState<SmsSlot>("reminder");
-  const [bulkSmsInitialStatus, setBulkSmsInitialStatus] = useState<string>("Pending");
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportSession, setExportSession] = useState("All");
+  const [exportClass, setExportClass] = useState("All");
+  const [exportStatus, setExportStatus] = useState("All");
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -370,49 +368,26 @@ const AdminDashboard = () => {
     return classMatch && sessionMatch && statusMatch && searchMatch;
   });
 
-  const filteredPendingApps = filteredApps.filter(a => a.status === "Pending");
-  const allFilteredSelected = filteredApps.length > 0 && filteredApps.every(a => selectedAppIds.has(a.id));
-
-  const toggleAppSelection = (id: string, checked: boolean) => {
-    setSelectedAppIds(prev => {
-      const next = new Set(prev);
-      if (checked) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  };
-
-  const toggleSelectAllFiltered = (checked: boolean) => {
-    setSelectedAppIds(prev => {
-      const next = new Set(prev);
-      if (checked) {
-        for (const app of filteredApps) next.add(app.id);
-      } else {
-        for (const app of filteredApps) next.delete(app.id);
-      }
-      return next;
-    });
-  };
-
-  const openBulkPendingReminder = () => {
+  const openSmsDialog = () => {
     if (!permissions?.is_super_admin) return;
     void fetchSmsSettings().then(({ data }) => { if (data) setSmsSettings(data); });
-    setBulkSmsInitialStatus("Pending");
-    setBulkSmsInitialSlot("reminder");
-    setBulkSmsInitialIds(filteredPendingApps.map(a => a.id));
     setBulkSmsOpen(true);
   };
 
-  const openBulkSelectedSms = () => {
-    if (!permissions?.is_super_admin) return;
-    void fetchSmsSettings().then(({ data }) => { if (data) setSmsSettings(data); });
-    const selectedApps = applications.filter(a => selectedAppIds.has(a.id));
-    const allApproved = selectedApps.length > 0 && selectedApps.every(a => a.status === "Approved");
-    setBulkSmsInitialStatus(filteredStatus);
-    setBulkSmsInitialSlot(allApproved ? "approval" : "reminder");
-    setBulkSmsInitialIds(Array.from(selectedAppIds));
-    setBulkSmsOpen(true);
+  const openExportDialog = () => {
+    if (!permissions?.can_export_data) return;
+    setExportSession(filteredSession);
+    setExportClass(filteredClass);
+    setExportStatus(filteredStatus);
+    setExportDialogOpen(true);
   };
+
+  const exportFilteredApps = applications.filter(a => {
+    const sessionMatch = exportSession === "All" || a.session === exportSession;
+    const classMatch = exportClass === "All" || normalizeClass(a.desired_class) === exportClass;
+    const statusMatch = exportStatus === "All" || a.status === exportStatus;
+    return sessionMatch && classMatch && statusMatch;
+  });
 
   const filteredTests = tests.filter(t => {
     const classMatch = filteredClass === "All" || normalizeClass(t.applying_for_class) === filteredClass;
@@ -422,11 +397,8 @@ const AdminDashboard = () => {
     return classMatch && sessionMatch && statusMatch && searchMatch;
   });
 
-  const exportAdmissions = (classFilter?: string) => {
-    const data = classFilter && classFilter !== "All"
-      ? applications.filter(a => normalizeClass(a.desired_class) === classFilter)
-      : filteredApps;
-    const exportData = data.map(a => ({
+  const exportAdmissions = () => {
+    const exportData = exportFilteredApps.map(a => ({
       "Application ID": a.application_id, "Name": a.full_name, "Father": a.father_name,
       "Class": a.desired_class, "Session": a.session || "", "DOB": a.date_of_birth,
       "Sex": a.sex, "Religion": a.religion, "Mobile": a.mobile_no,
@@ -439,7 +411,8 @@ const AdminDashboard = () => {
     const ws = XLSX.utils.json_to_sheet(exportData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Admissions");
-    XLSX.writeFile(wb, `Admissions_${classFilter || filteredClass}_${Date.now()}.xlsx`);
+    XLSX.writeFile(wb, `Admissions_${exportSession}_${exportClass}_${Date.now()}.xlsx`);
+    setExportDialogOpen(false);
   };
 
   const exportTests = (classFilter?: string) => {
@@ -630,36 +603,32 @@ const AdminDashboard = () => {
           </TabsList>
 
           <TabsContent value="admission">
-            <div className="flex gap-2 mb-3 flex-wrap items-center">
-              {permissions?.can_export_data && (
-                <>
-                  <Button size="sm" variant="outline" onClick={() => exportAdmissions()}>
-                    <Download className="mr-1 h-4 w-4" /> Export All
+            {(permissions?.can_export_data || permissions?.is_super_admin) && (
+              <div className="flex gap-2 mb-3 flex-wrap items-center">
+                {permissions?.can_export_data && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="whitespace-nowrap shrink-0"
+                    onClick={openExportDialog}
+                  >
+                    <Download className="mr-1.5 h-4 w-4" />
+                    Export
                   </Button>
-                  <Select onValueChange={(v) => exportAdmissions(v)}>
-                    <SelectTrigger className="w-44 h-9 text-sm"><SelectValue placeholder="Export Class-wise" /></SelectTrigger>
-                    <SelectContent>{CLASS_OPTIONS.map(cls => <SelectItem key={cls} value={cls}>{cls}</SelectItem>)}</SelectContent>
-                  </Select>
-                </>
-              )}
-              {permissions?.is_super_admin && filteredStatus === "Pending" && filteredPendingApps.length > 0 && (
-                <Button size="sm" variant="default" className="whitespace-nowrap shrink-0" onClick={openBulkPendingReminder}>
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  Send Reminder to Pending ({filteredPendingApps.length})
-                </Button>
-              )}
-              {permissions?.is_super_admin && selectedAppIds.size > 0 && (
-                <>
-                  <Button size="sm" variant="secondary" className="whitespace-nowrap shrink-0" onClick={openBulkSelectedSms}>
+                )}
+                {permissions?.is_super_admin && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="whitespace-nowrap shrink-0"
+                    onClick={openSmsDialog}
+                  >
                     <MessageSquare className="mr-1.5 h-4 w-4" />
-                    Send SMS to Selected ({selectedAppIds.size})
+                    SMS
                   </Button>
-                  <Button size="sm" variant="ghost" className="h-9 text-xs" onClick={() => setSelectedAppIds(new Set())}>
-                    Clear selection
-                  </Button>
-                </>
-              )}
-            </div>
+                )}
+              </div>
+            )}
             <div className="relative mb-3">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input placeholder="Search by student name, father's name, or application no..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9 w-full sm:w-96" />
@@ -668,16 +637,6 @@ const AdminDashboard = () => {
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted">
-                    {permissions?.is_super_admin && (
-                      <TableHead className="w-10">
-                        <Checkbox
-                          checked={allFilteredSelected}
-                          onCheckedChange={(checked) => toggleSelectAllFiltered(checked === true)}
-                          aria-label="Select all visible applications"
-                          disabled={filteredApps.length === 0}
-                        />
-                      </TableHead>
-                    )}
                     <TableHead>Application Number</TableHead>
                     <TableHead>Class</TableHead>
                     <TableHead>Student Name</TableHead>
@@ -690,20 +649,11 @@ const AdminDashboard = () => {
                 </TableHeader>
                 <TableBody>
                   {loading ? (
-                    <TableRow><TableCell colSpan={permissions?.is_super_admin ? 9 : 8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
                   ) : filteredApps.length === 0 ? (
-                    <TableRow><TableCell colSpan={permissions?.is_super_admin ? 9 : 8} className="text-center py-8 text-muted-foreground">No applications found.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No applications found.</TableCell></TableRow>
                   ) : filteredApps.map(app => (
                     <TableRow key={app.id}>
-                      {permissions?.is_super_admin && (
-                        <TableCell>
-                          <Checkbox
-                            checked={selectedAppIds.has(app.id)}
-                            onCheckedChange={(checked) => toggleAppSelection(app.id, checked === true)}
-                            aria-label={`Select ${app.full_name}`}
-                          />
-                        </TableCell>
-                      )}
                       <TableCell className="font-mono text-xs">{app.application_id}{app.student_code && <div className="text-primary font-semibold">{app.student_code}</div>}</TableCell>
                       <TableCell>{normalizeClass(app.desired_class) || app.desired_class}</TableCell>
                       <TableCell className="font-medium">{app.full_name}</TableCell>
@@ -921,6 +871,82 @@ const AdminDashboard = () => {
         </DialogContent>
       </Dialog>
 
+      {permissions?.can_export_data && (
+        <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-primary">
+                <Download className="h-5 w-5" />
+                Export Applications
+              </DialogTitle>
+              <DialogDescription>
+                Choose the session, class, and status to include in your Excel download.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="export-session" className="text-xs">Session</Label>
+                <Select value={exportSession} onValueChange={setExportSession}>
+                  <SelectTrigger id="export-session">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All Sessions</SelectItem>
+                    {SESSION_OPTIONS.map(s => (
+                      <SelectItem key={s} value={s}>{s}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="export-class" className="text-xs">Class</Label>
+                <Select value={exportClass} onValueChange={setExportClass}>
+                  <SelectTrigger id="export-class">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All Classes</SelectItem>
+                    {CLASS_OPTIONS.map(cls => (
+                      <SelectItem key={cls} value={cls}>{cls}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="export-status" className="text-xs">Status</Label>
+                <Select value={exportStatus} onValueChange={setExportStatus}>
+                  <SelectTrigger id="export-status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All">All Statuses</SelectItem>
+                    <SelectItem value="Pending">Pending</SelectItem>
+                    <SelectItem value="Approved">Approved</SelectItem>
+                    <SelectItem value="Rejected">Rejected</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="border-t border-border pt-3 text-sm text-muted-foreground tabular-nums">
+                Matching Applications: <span className="font-semibold text-foreground">{exportFilteredApps.length}</span>
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => setExportDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={exportFilteredApps.length === 0}
+                onClick={exportAdmissions}
+              >
+                <Download className="mr-1.5 h-4 w-4" />
+                Download Excel (.xlsx)
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
       {permissions?.is_super_admin && (
         <BulkSmsDialog
           open={bulkSmsOpen}
@@ -928,10 +954,8 @@ const AdminDashboard = () => {
           applications={applications}
           smsSettings={smsSettings}
           initialSession={filteredSession}
-          initialStatus={bulkSmsInitialStatus}
-          initialSelectedIds={bulkSmsInitialIds}
-          initialSlot={bulkSmsInitialSlot}
-          onComplete={() => setSelectedAppIds(new Set())}
+          initialClass={filteredClass}
+          initialStatus={filteredStatus}
         />
       )}
     </div>

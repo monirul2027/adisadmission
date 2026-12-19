@@ -3,8 +3,11 @@ import {
   SMS_DELAY_MS,
   cleanPhoneNumber,
   dispatchBulkSms,
+  filterBulkSmsCandidates,
   isValidWebhookUrlInput,
   renderTemplate,
+  toggleMultiClassFilter,
+  type BulkSmsCandidate,
 } from "@/lib/sms-dispatch";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -128,5 +131,30 @@ describe("SMS dispatch helpers", () => {
 
     expect(result).toEqual({ sent: 1, failed: 0, cancelled: 2, total: 3 });
     expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Bulk SMS multi-class filtering", () => {
+  const sampleCandidates: BulkSmsCandidate[] = [
+    { id: "1", application_id: "AD-1", full_name: "Ayan", desired_class: "Class I", session: "2027", status: "Pending", mobile_no: "9876543210", student_code: null },
+    { id: "2", application_id: "AD-2", full_name: "Bina", desired_class: "II", session: "2027", status: "Pending", mobile_no: "9876543211", student_code: null },
+    { id: "3", application_id: "AD-3", full_name: "Kabir", desired_class: "III", session: "2026", status: "Approved", mobile_no: "9876543212", student_code: "SC-1" },
+    { id: "4", application_id: "AD-4", full_name: "Rina", desired_class: "LKG", session: "2027", status: "Rejected", mobile_no: "9876543213", student_code: null },
+  ];
+
+  it("toggles between All Classes, single class, multiple classes, and fallback to All", () => {
+    expect(toggleMultiClassFilter(["All"], "I")).toEqual(["I"]);
+    expect(toggleMultiClassFilter(["I"], "II")).toEqual(["I", "II"]);
+    expect(toggleMultiClassFilter(["I", "II"], "I")).toEqual(["II"]);
+    expect(toggleMultiClassFilter(["II"], "II")).toEqual(["All"]);
+    expect(toggleMultiClassFilter(["I", "II"], "All")).toEqual(["All"]);
+  });
+
+  it("filters candidates by session, status, and single or multiple normalized classes", () => {
+    expect(filterBulkSmsCandidates(sampleCandidates, "All", "All", ["All"]).map((c) => c.id)).toEqual(["1", "2", "3", "4"]);
+    expect(filterBulkSmsCandidates(sampleCandidates, "2027", "Pending", ["I"]).map((c) => c.id)).toEqual(["1"]);
+    expect(filterBulkSmsCandidates(sampleCandidates, "2027", "Pending", ["I", "II"]).map((c) => c.id)).toEqual(["1", "2"]);
+    expect(filterBulkSmsCandidates(sampleCandidates, "All", "All", ["I", "III"]).map((c) => c.id)).toEqual(["1", "3"]);
+    expect(filterBulkSmsCandidates(sampleCandidates, "2026", "Approved", ["LKG"])).toEqual([]);
   });
 });
