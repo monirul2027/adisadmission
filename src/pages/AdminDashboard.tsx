@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { Download, LogOut, Search, Printer, Plus, Settings, Edit, ClipboardList, Eye, BarChart3, Clock3, CheckCircle2, XCircle, Home, RefreshCw, Menu, MoreHorizontal, UserRound, Pencil, Ban, BadgeCheck, FileText, ImagePlus, X, ArrowDownToLine } from "lucide-react";
+import { Download, LogOut, Search, Printer, Plus, Settings, Edit, ClipboardList, Eye, BarChart3, Clock3, CheckCircle2, XCircle, Home, RefreshCw, Menu, MoreHorizontal, UserRound, Pencil, Ban, BadgeCheck, FileText, ImagePlus, X, ArrowDownToLine, MessageSquare } from "lucide-react";
 import { CLASS_OPTIONS, SESSION_OPTIONS, SEX_OPTIONS, RELIGION_OPTIONS, checkUserRole, cleanupUploads, getSignedUrl, normalizeClass, stripClassPrefix, uploadFile } from "@/lib/supabase-helpers";
 import { getSafeErrorMessage } from "@/lib/safe-error";
 import { compressImage } from "@/lib/image-compressor";
@@ -20,8 +20,20 @@ import { formatISODate } from "@/lib/date-entry";
 import { admissionFormSchema } from "@/lib/form-validation";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Checkbox } from "@/components/ui/checkbox";
 import * as XLSX from "xlsx";
 import AdminStaffManagement from "@/components/AdminStaffManagement";
+import BulkSmsDialog, { type BulkSmsCandidate } from "@/components/BulkSmsDialog";
+import {
+  DEFAULT_APPROVAL_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
+  cleanPhoneNumber,
+  dispatchSingleSms,
+  fetchSmsSettings,
+  renderTemplate,
+  type SmsSettings,
+  type SmsSlot,
+} from "@/lib/sms-dispatch";
 import type { AdminPermissionSet } from "@/lib/admin-permissions";
 
 const ALL_CLASSES = ["All", ...CLASS_OPTIONS];
@@ -68,6 +80,13 @@ const AdminDashboard = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") || "admission");
   const [permissions, setPermissions] = useState<AdminPermissionSet | null>(null);
+  const [smsSettings, setSmsSettings] = useState<SmsSettings | null>(null);
+  const [selectedAppIds, setSelectedAppIds] = useState<Set<string>>(new Set());
+  const [sendingSmsId, setSendingSmsId] = useState<string | null>(null);
+  const [bulkSmsOpen, setBulkSmsOpen] = useState(false);
+  const [bulkSmsInitialIds, setBulkSmsInitialIds] = useState<string[]>([]);
+  const [bulkSmsInitialSlot, setBulkSmsInitialSlot] = useState<SmsSlot>("reminder");
+  const [bulkSmsInitialStatus, setBulkSmsInitialStatus] = useState<string>("Pending");
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -92,6 +111,11 @@ const AdminDashboard = () => {
         ? { ...permissionData, can_approve_reject: true, can_sync_system: true, can_edit_applications: true, can_edit_site: true, can_manage_settings: true, can_export_data: true }
         : permissionData;
       setPermissions(resolved as AdminPermissionSet);
+      if (permissionData.is_super_admin) {
+        void fetchSmsSettings().then(({ data }) => {
+          if (data) setSmsSettings(data);
+        });
+      }
       if (searchParams.get("tab") === "admins" && !permissionData.is_super_admin) { setSearchParams({ tab: "admission" }); setActiveTab("admission"); }
       fetchData(permissionData.is_super_admin ? null : session.user.id);
     };
@@ -223,6 +247,95 @@ const AdminDashboard = () => {
     if (error) { toast({ title: "Error", description: getSafeErrorMessage(error), variant: "destructive" }); return; }
     setApplications(prev => prev.map(a => a.id === id ? { ...a, ...update } : a));
     toast({ title: status === "Approved" ? `Application ${app?.application_id || id} approved and moved to the Approved section.` : "Status updated" });
+
+    // Non-blocking automatic Approval SMS (Super Admin only)
+    if (status === "Approved" && permissions?.is_super_admin && app) {
+      const resolvedCode = update.student_code || app.student_code || "";
+      void (async () => {
+        try {
+          const { data: freshSettings } = await fetchSmsSettings();
+          const settings = freshSettings ?? smsSettings;
+          if (freshSettings) setSmsSettings(freshSettings);
+          if (!settings?.enable_approval_sms) return;
+          if (!settings.webhook_url?.trim()) return;
+          const cleanPhone = cleanPhoneNumber(app.mobile_no);
+          if (!cleanPhone) {
+            toast({
+              title: "Approved — SMS skipped",
+              description: `No valid 10-digit mobile number found for ${app.full_name}.`,
+            });
+            return;
+          }
+          const message = renderTemplate(settings.approval_template || DEFAULT_APPROVAL_TEMPLATE, {
+            student_name: app.full_name,
+            class_name: normalizeClass(app.desired_class) || app.desired_class,
+            session: app.session || "",
+            student_code: resolvedCode,
+            application_id: app.application_id,
+          });
+          const smsResult = await dispatchSingleSms(cleanPhone, message, app.full_name);
+          if (smsResult.ok) {
+            toast({ title: "Approval SMS sent", description: `Notified ${app.full_name} (${cleanPhone}).` });
+          } else {
+            toast({
+              title: "Approved, but Approval SMS failed",
+              description: smsResult.error || "Check if the MacroDroid phone is online.",
+            });
+          }
+        } catch {
+          toast({
+            title: "Approved, but Approval SMS failed",
+            description: "Could not dispatch SMS. The approval itself is saved.",
+          });
+        }
+      })();
+    }
+  };
+
+  const handleSendSingleReminder = async (app: BulkSmsCandidate) => {
+    if (!permissions?.is_super_admin) return;
+    const cleanPhone = cleanPhoneNumber(app.mobile_no);
+    if (!cleanPhone) {
+      toast({
+        title: "Invalid mobile number",
+        description: `Cannot send SMS to ${app.full_name}: expected a 10-digit mobile number.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    setSendingSmsId(app.id);
+    try {
+      const { data: freshSettings } = await fetchSmsSettings();
+      const settings = freshSettings ?? smsSettings;
+      if (freshSettings) setSmsSettings(freshSettings);
+      if (!settings?.webhook_url?.trim()) {
+        toast({
+          title: "MacroDroid webhook not configured",
+          description: "Save your Webhook URL in Form Settings before sending reminders.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const message = renderTemplate(settings.reminder_template || DEFAULT_REMINDER_TEMPLATE, {
+        student_name: app.full_name,
+        class_name: normalizeClass(app.desired_class) || app.desired_class,
+        session: app.session || "",
+        application_id: app.application_id,
+        student_code: app.student_code || "",
+      });
+      const result = await dispatchSingleSms(cleanPhone, message, app.full_name);
+      if (result.ok) {
+        toast({ title: "Reminder SMS sent", description: `Sent to ${app.full_name} (${cleanPhone}).` });
+      } else {
+        toast({
+          title: "Reminder SMS failed",
+          description: result.error || "Check if the MacroDroid phone is online.",
+          variant: "destructive",
+        });
+      }
+    } finally {
+      setSendingSmsId(null);
+    }
   };
 
   const updateTestStatus = async (id: string, status: string) => {
@@ -256,6 +369,50 @@ const AdminDashboard = () => {
     const statusMatch = filteredStatus === "All" || a.status === filteredStatus;
     return classMatch && sessionMatch && statusMatch && searchMatch;
   });
+
+  const filteredPendingApps = filteredApps.filter(a => a.status === "Pending");
+  const allFilteredSelected = filteredApps.length > 0 && filteredApps.every(a => selectedAppIds.has(a.id));
+
+  const toggleAppSelection = (id: string, checked: boolean) => {
+    setSelectedAppIds(prev => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllFiltered = (checked: boolean) => {
+    setSelectedAppIds(prev => {
+      const next = new Set(prev);
+      if (checked) {
+        for (const app of filteredApps) next.add(app.id);
+      } else {
+        for (const app of filteredApps) next.delete(app.id);
+      }
+      return next;
+    });
+  };
+
+  const openBulkPendingReminder = () => {
+    if (!permissions?.is_super_admin) return;
+    void fetchSmsSettings().then(({ data }) => { if (data) setSmsSettings(data); });
+    setBulkSmsInitialStatus("Pending");
+    setBulkSmsInitialSlot("reminder");
+    setBulkSmsInitialIds(filteredPendingApps.map(a => a.id));
+    setBulkSmsOpen(true);
+  };
+
+  const openBulkSelectedSms = () => {
+    if (!permissions?.is_super_admin) return;
+    void fetchSmsSettings().then(({ data }) => { if (data) setSmsSettings(data); });
+    const selectedApps = applications.filter(a => selectedAppIds.has(a.id));
+    const allApproved = selectedApps.length > 0 && selectedApps.every(a => a.status === "Approved");
+    setBulkSmsInitialStatus(filteredStatus);
+    setBulkSmsInitialSlot(allApproved ? "approval" : "reminder");
+    setBulkSmsInitialIds(Array.from(selectedAppIds));
+    setBulkSmsOpen(true);
+  };
 
   const filteredTests = tests.filter(t => {
     const classMatch = filteredClass === "All" || normalizeClass(t.applying_for_class) === filteredClass;
@@ -473,15 +630,36 @@ const AdminDashboard = () => {
           </TabsList>
 
           <TabsContent value="admission">
-            {permissions?.can_export_data && <div className="flex gap-2 mb-3 flex-wrap">
-              <Button size="sm" variant="outline" onClick={() => exportAdmissions()}>
-                <Download className="mr-1 h-4 w-4" /> Export All
-              </Button>
-              <Select onValueChange={(v) => exportAdmissions(v)}>
-                <SelectTrigger className="w-44 h-9 text-sm"><SelectValue placeholder="Export Class-wise" /></SelectTrigger>
-                <SelectContent>{CLASS_OPTIONS.map(cls => <SelectItem key={cls} value={cls}>{cls}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>}
+            <div className="flex gap-2 mb-3 flex-wrap items-center">
+              {permissions?.can_export_data && (
+                <>
+                  <Button size="sm" variant="outline" onClick={() => exportAdmissions()}>
+                    <Download className="mr-1 h-4 w-4" /> Export All
+                  </Button>
+                  <Select onValueChange={(v) => exportAdmissions(v)}>
+                    <SelectTrigger className="w-44 h-9 text-sm"><SelectValue placeholder="Export Class-wise" /></SelectTrigger>
+                    <SelectContent>{CLASS_OPTIONS.map(cls => <SelectItem key={cls} value={cls}>{cls}</SelectItem>)}</SelectContent>
+                  </Select>
+                </>
+              )}
+              {permissions?.is_super_admin && filteredStatus === "Pending" && filteredPendingApps.length > 0 && (
+                <Button size="sm" variant="default" className="whitespace-nowrap shrink-0" onClick={openBulkPendingReminder}>
+                  <MessageSquare className="mr-1.5 h-4 w-4" />
+                  Send Reminder to Pending ({filteredPendingApps.length})
+                </Button>
+              )}
+              {permissions?.is_super_admin && selectedAppIds.size > 0 && (
+                <>
+                  <Button size="sm" variant="secondary" className="whitespace-nowrap shrink-0" onClick={openBulkSelectedSms}>
+                    <MessageSquare className="mr-1.5 h-4 w-4" />
+                    Send SMS to Selected ({selectedAppIds.size})
+                  </Button>
+                  <Button size="sm" variant="ghost" className="h-9 text-xs" onClick={() => setSelectedAppIds(new Set())}>
+                    Clear selection
+                  </Button>
+                </>
+              )}
+            </div>
             <div className="relative mb-3">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input placeholder="Search by student name, father's name, or application no..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9 w-full sm:w-96" />
@@ -490,6 +668,16 @@ const AdminDashboard = () => {
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted">
+                    {permissions?.is_super_admin && (
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={allFilteredSelected}
+                          onCheckedChange={(checked) => toggleSelectAllFiltered(checked === true)}
+                          aria-label="Select all visible applications"
+                          disabled={filteredApps.length === 0}
+                        />
+                      </TableHead>
+                    )}
                     <TableHead>Application Number</TableHead>
                     <TableHead>Class</TableHead>
                     <TableHead>Student Name</TableHead>
@@ -502,11 +690,20 @@ const AdminDashboard = () => {
                 </TableHeader>
                 <TableBody>
                   {loading ? (
-                    <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={permissions?.is_super_admin ? 9 : 8} className="text-center py-8 text-muted-foreground">Loading...</TableCell></TableRow>
                   ) : filteredApps.length === 0 ? (
-                    <TableRow><TableCell colSpan={8} className="text-center py-8 text-muted-foreground">No applications found.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={permissions?.is_super_admin ? 9 : 8} className="text-center py-8 text-muted-foreground">No applications found.</TableCell></TableRow>
                   ) : filteredApps.map(app => (
                     <TableRow key={app.id}>
+                      {permissions?.is_super_admin && (
+                        <TableCell>
+                          <Checkbox
+                            checked={selectedAppIds.has(app.id)}
+                            onCheckedChange={(checked) => toggleAppSelection(app.id, checked === true)}
+                            aria-label={`Select ${app.full_name}`}
+                          />
+                        </TableCell>
+                      )}
                       <TableCell className="font-mono text-xs">{app.application_id}{app.student_code && <div className="text-primary font-semibold">{app.student_code}</div>}</TableCell>
                       <TableCell>{normalizeClass(app.desired_class) || app.desired_class}</TableCell>
                       <TableCell className="font-medium">{app.full_name}</TableCell>
@@ -526,6 +723,15 @@ const AdminDashboard = () => {
                               <DropdownMenuItem onSelect={() => navigate(`/print/admission/${app.id}`)}><Printer className="mr-2 h-4 w-4" /> Print application</DropdownMenuItem>
                               {permissions?.can_edit_applications && <DropdownMenuItem onSelect={() => { setEditUploads([]); setEditApp({ ...app, desired_class: normalizeClass(app.desired_class) || app.desired_class }); }}><Pencil className="mr-2 h-4 w-4" /> Edit application</DropdownMenuItem>}
                               <DropdownMenuSeparator />
+                              {permissions?.is_super_admin && app.status === "Pending" && (
+                                <DropdownMenuItem
+                                  disabled={sendingSmsId === app.id}
+                                  onSelect={() => void handleSendSingleReminder(app)}
+                                >
+                                  <MessageSquare className="mr-2 h-4 w-4" />
+                                  {sendingSmsId === app.id ? "Sending SMS..." : "Send Reminder SMS"}
+                                </DropdownMenuItem>
+                              )}
                               {permissions?.can_approve_reject && app.status !== "Approved" && <DropdownMenuItem onSelect={() => void updateAppStatus(app.id, "Approved")}><BadgeCheck className="mr-2 h-4 w-4" /> Approve</DropdownMenuItem>}
                               {permissions?.can_approve_reject && app.status !== "Rejected" && <DropdownMenuItem onSelect={() => void updateAppStatus(app.id, "Rejected")}><Ban className="mr-2 h-4 w-4" /> Reject</DropdownMenuItem>}
                               {permissions?.can_approve_reject && app.status !== "Pending" && <DropdownMenuItem onSelect={() => void updateAppStatus(app.id, "Pending")}><Clock3 className="mr-2 h-4 w-4" /> Set pending</DropdownMenuItem>}
@@ -714,6 +920,20 @@ const AdminDashboard = () => {
           )}
         </DialogContent>
       </Dialog>
+
+      {permissions?.is_super_admin && (
+        <BulkSmsDialog
+          open={bulkSmsOpen}
+          onOpenChange={setBulkSmsOpen}
+          applications={applications}
+          smsSettings={smsSettings}
+          initialSession={filteredSession}
+          initialStatus={bulkSmsInitialStatus}
+          initialSelectedIds={bulkSmsInitialIds}
+          initialSlot={bulkSmsInitialSlot}
+          onComplete={() => setSelectedAppIds(new Set())}
+        />
+      )}
     </div>
   );
 };

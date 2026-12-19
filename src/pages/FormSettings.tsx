@@ -8,15 +8,26 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, Save, Upload, Trash2, Home, Loader2 } from "lucide-react";
-import { checkAdminPermission, checkUserRole, uploadFile } from "@/lib/supabase-helpers";
+import { ArrowLeft, Save, Trash2, Home, Loader2, MessageSquare, Send } from "lucide-react";
+import { checkAdminPermission, checkUserRole, uploadFile, SESSION_OPTIONS } from "@/lib/supabase-helpers";
 import { compressImage } from "@/lib/image-compressor";
 import { getSafeErrorMessage } from "@/lib/safe-error";
 import { ADMISSION_FIELD_LABELS, readAdmissionVisibility } from "@/lib/admission-field-visibility";
 import { useQueryClient } from "@tanstack/react-query";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SESSION_OPTIONS } from "@/lib/supabase-helpers";
 import { ACTIVE_SESSION_QUERY_KEY, readActiveSession } from "@/lib/active-session";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  APPROVAL_SMS_TAGS,
+  DEFAULT_APPROVAL_TEMPLATE,
+  DEFAULT_REMINDER_TEMPLATE,
+  REMINDER_SMS_TAGS,
+  cleanPhoneNumber,
+  dispatchSingleSms,
+  fetchSmsSettings,
+  isValidWebhookUrlInput,
+  saveSmsSettings,
+} from "@/lib/sms-dispatch";
 
 const FormSettings = () => {
   const [fieldVisibility, setFieldVisibility] = useState<Record<string, boolean>>({});
@@ -29,6 +40,17 @@ const FormSettings = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingSignature, setUploadingSignature] = useState<"head_master" | "exam_controller" | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [smsWebhookUrl, setSmsWebhookUrl] = useState("");
+  const [savedWebhookUrl, setSavedWebhookUrl] = useState("");
+  const [reminderTemplate, setReminderTemplate] = useState(DEFAULT_REMINDER_TEMPLATE);
+  const [approvalTemplate, setApprovalTemplate] = useState(DEFAULT_APPROVAL_TEMPLATE);
+  const [enableApprovalSms, setEnableApprovalSms] = useState(false);
+  const [enableReminderSms, setEnableReminderSms] = useState(false);
+  const [smsLoadError, setSmsLoadError] = useState<string | null>(null);
+  const [testDialogOpen, setTestDialogOpen] = useState(false);
+  const [testPhone, setTestPhone] = useState("");
+  const [testingSms, setTestingSms] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -41,7 +63,13 @@ const FormSettings = () => {
       if (role !== "admin") { navigate(role === "suspended" ? "/admin/login" : "/"); return; }
       if (!(await checkAdminPermission(session.user.id, "can_manage_settings"))) { navigate("/admin/dashboard"); return; }
 
-      const { data } = await supabase.from("form_settings").select("*");
+      const superAdmin = await checkAdminPermission(session.user.id, "is_super_admin");
+      setIsSuperAdmin(superAdmin);
+
+      const [{ data }, smsResult] = await Promise.all([
+        supabase.from("form_settings").select("*"),
+        superAdmin ? fetchSmsSettings() : Promise.resolve({ data: null, error: null }),
+      ]);
       if (data) {
         const fields = data.find(d => d.setting_key === "admission_form_fields");
         const instructions = data.find(d => d.setting_key === "admit_card_instructions");
@@ -62,6 +90,18 @@ const FormSettings = () => {
           setDefaultMonthlyFee(String(value?.monthly_fee ?? "0"));
         }
       }
+      if (superAdmin) {
+        if (smsResult.error) {
+          setSmsLoadError(smsResult.error.message);
+        } else if (smsResult.data) {
+          setSmsWebhookUrl(smsResult.data.webhook_url);
+          setSavedWebhookUrl(smsResult.data.webhook_url.trim());
+          setReminderTemplate(smsResult.data.reminder_template);
+          setApprovalTemplate(smsResult.data.approval_template);
+          setEnableApprovalSms(smsResult.data.enable_approval_sms);
+          setEnableReminderSms(smsResult.data.enable_reminder_sms);
+        }
+      }
       setLoading(false);
     };
     init();
@@ -71,11 +111,28 @@ const FormSettings = () => {
     return text.replace(/[<>"']/g, '').substring(0, 1000);
   };
 
+  const appendTag = (slot: "reminder" | "approval", tag: string) => {
+    const updater = (prev: string) => {
+      if (!prev) return tag;
+      return /\s$/.test(prev) ? `${prev}${tag}` : `${prev} ${tag}`;
+    };
+    if (slot === "reminder") setReminderTemplate(updater);
+    else setApprovalTemplate(updater);
+  };
+
   const handleSave = async () => {
     const admissionFee = Number(defaultAdmissionFee);
     const monthlyFee = Number(defaultMonthlyFee);
     if (!Number.isFinite(admissionFee) || admissionFee < 0 || !Number.isFinite(monthlyFee) || monthlyFee < 0) {
       toast({ title: "Check default fees", description: "Fee defaults must be zero or a positive number.", variant: "destructive" });
+      return;
+    }
+    if (isSuperAdmin && !isValidWebhookUrlInput(smsWebhookUrl)) {
+      toast({
+        title: "Invalid webhook URL",
+        description: "MacroDroid Webhook URL must start with https:// and contain no embedded credentials.",
+        variant: "destructive",
+      });
       return;
     }
     setSaving(true);
@@ -98,6 +155,20 @@ const FormSettings = () => {
       ]);
       const failed = results.find(result => result.error);
       if (failed?.error) throw failed.error;
+
+      if (isSuperAdmin) {
+        const smsSave = await saveSmsSettings({
+          webhook_url: smsWebhookUrl,
+          reminder_template: reminderTemplate,
+          approval_template: approvalTemplate,
+          enable_approval_sms: enableApprovalSms,
+          enable_reminder_sms: enableReminderSms,
+        });
+        if (smsSave.error) throw smsSave.error;
+        setSavedWebhookUrl(smsWebhookUrl.trim());
+        setSmsLoadError(null);
+      }
+
       await queryClient.invalidateQueries({ queryKey: ["admission-form-fields"], refetchType: "none" });
       await queryClient.invalidateQueries({ queryKey: ACTIVE_SESSION_QUERY_KEY, refetchType: "none" });
       toast({ title: "Settings saved!" });
@@ -105,6 +176,42 @@ const FormSettings = () => {
       toast({ title: "Error", description: getSafeErrorMessage(err), variant: "destructive" });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const hasUnsavedWebhook = smsWebhookUrl.trim() !== savedWebhookUrl;
+  const canTestWebhook = Boolean(savedWebhookUrl) && !hasUnsavedWebhook && !saving;
+
+  const handleSendTestSms = async () => {
+    const cleaned = cleanPhoneNumber(testPhone);
+    if (!cleaned) {
+      toast({
+        title: "Enter a valid mobile number",
+        description: "Please provide a 10-digit Indian mobile number for the test SMS.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setTestingSms(true);
+    try {
+      const result = await dispatchSingleSms(
+        cleaned,
+        "Test SMS from Alor Disha Admissions: MacroDroid webhook is connected successfully.",
+        "Webhook Test",
+      );
+      if (result.ok) {
+        toast({ title: "Test SMS dispatched", description: `Sent to ${cleaned} via saved MacroDroid webhook.` });
+        setTestDialogOpen(false);
+        setTestPhone("");
+      } else {
+        toast({
+          title: "Test SMS did not complete",
+          description: result.error || "Check that the MacroDroid phone is online and the saved URL is correct.",
+          variant: "destructive",
+        });
+      }
+    } finally {
+      setTestingSms(false);
     }
   };
 
@@ -240,11 +347,179 @@ const FormSettings = () => {
           </CardContent>
         </Card>
 
+        {isSuperAdmin && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-primary">
+                <MessageSquare className="h-5 w-5" />
+                MacroDroid SMS Configuration
+              </CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Super Admin only · Configure your MacroDroid webhook and message templates for Approval and Reminder SMS.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              {smsLoadError && (
+                <p className="text-sm text-destructive">
+                  Could not load saved SMS settings ({smsLoadError}). Saving will attempt to update row 1.
+                </p>
+              )}
+
+              <div className="space-y-2 pb-6 border-b border-border">
+                <Label htmlFor="sms-webhook-url">MacroDroid Webhook URL</Label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <Input
+                    id="sms-webhook-url"
+                    type="url"
+                    placeholder="https://trigger.macrodroid.com/your-device-id/send-sms"
+                    value={smsWebhookUrl}
+                    onChange={(e) => setSmsWebhookUrl(e.target.value)}
+                    className="flex-1 font-mono text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="whitespace-nowrap shrink-0"
+                    disabled={!canTestWebhook}
+                    onClick={() => setTestDialogOpen(true)}
+                  >
+                    <Send className="mr-2 h-4 w-4" />
+                    Send Test SMS
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {hasUnsavedWebhook
+                    ? "Save your Webhook URL before sending a test SMS."
+                    : !savedWebhookUrl
+                      ? "Enter and save an HTTPS MacroDroid Webhook URL to enable test SMS."
+                      : "Test SMS dispatches using the saved Webhook URL on the server."}
+                </p>
+              </div>
+
+              <div className="space-y-3 pb-6 border-b border-border">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label htmlFor="enable-reminder-sms" className="text-base font-semibold">
+                      Slot 1 · Reminder SMS
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Used for single and bulk reminders to applicants from the Admin Dashboard.
+                    </p>
+                  </div>
+                  <Switch
+                    id="enable-reminder-sms"
+                    checked={enableReminderSms}
+                    onCheckedChange={setEnableReminderSms}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground mr-1">Insert tag:</span>
+                  {REMINDER_SMS_TAGS.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => appendTag("reminder", tag)}
+                      className="rounded-md border border-border bg-secondary px-2 py-1 text-xs font-mono text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+                <Textarea
+                  id="reminder-template"
+                  value={reminderTemplate}
+                  onChange={(e) => setReminderTemplate(e.target.value)}
+                  rows={4}
+                  maxLength={1000}
+                  placeholder="Enter reminder SMS template..."
+                />
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {reminderTemplate.length}/1000 characters
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label htmlFor="enable-approval-sms" className="text-base font-semibold">
+                      Slot 2 · Approval SMS
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Dispatched automatically when a Super Admin approves an application and a student code is generated.
+                    </p>
+                  </div>
+                  <Switch
+                    id="enable-approval-sms"
+                    checked={enableApprovalSms}
+                    onCheckedChange={setEnableApprovalSms}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground mr-1">Insert tag:</span>
+                  {APPROVAL_SMS_TAGS.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => appendTag("approval", tag)}
+                      className="rounded-md border border-border bg-secondary px-2 py-1 text-xs font-mono text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors whitespace-nowrap shrink-0"
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+                <Textarea
+                  id="approval-template"
+                  value={approvalTemplate}
+                  onChange={(e) => setApprovalTemplate(e.target.value)}
+                  rows={4}
+                  maxLength={1000}
+                  placeholder="Enter approval SMS template..."
+                />
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  {approvalTemplate.length}/1000 characters
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         <Button onClick={handleSave} className="w-full" disabled={saving}>
           <Save className="mr-2 h-4 w-4" />
           {saving ? "Saving..." : "Save Settings"}
         </Button>
       </div>
+
+      <Dialog open={testDialogOpen} onOpenChange={(open) => { if (!testingSms) setTestDialogOpen(open); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-primary">Send Test SMS</DialogTitle>
+            <DialogDescription>
+              Sends a verification message through your saved MacroDroid Webhook URL.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="test-sms-phone">10-digit Mobile Number</Label>
+            <Input
+              id="test-sms-phone"
+              type="tel"
+              inputMode="numeric"
+              placeholder="e.g. 9876543210"
+              value={testPhone}
+              onChange={(e) => setTestPhone(e.target.value)}
+              className="font-mono tabular-nums"
+              disabled={testingSms}
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setTestDialogOpen(false)} disabled={testingSms}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={() => void handleSendTestSms()} disabled={testingSms || !cleanPhoneNumber(testPhone)}>
+              {testingSms ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Sending...</> : <><Send className="mr-2 h-4 w-4" /> Send Test</>}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
