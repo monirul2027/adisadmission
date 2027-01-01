@@ -460,6 +460,37 @@ export type Database = {
         }
         Relationships: []
       }
+      sms_settings: {
+        Row: {
+          approval_template: string | null
+          enable_approval_sms: boolean | null
+          enable_reminder_sms: boolean | null
+          id: number
+          reminder_template: string | null
+          updated_at: string | null
+          webhook_url: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          approval_template?: string | null
+          enable_approval_sms?: boolean | null
+          enable_reminder_sms?: boolean | null
+          id?: number
+          reminder_template?: string | null
+          updated_at?: string | null
+          webhook_url?: string | null
+        }
+        Update: {
+          approval_template?: string | null
+          enable_approval_sms?: boolean | null
+          enable_reminder_sms?: boolean | null
+          id?: number
+          reminder_template?: string | null
+          updated_at?: string | null
+          webhook_url?: string | null
+        }
+        Relationships: []
+      }
       user_roles: {
         Row: {
           created_at: string
