@@ -38,7 +38,7 @@ vi.mock("@/lib/supabase-helpers", async (original) => ({
   checkAdminPermission: async () => true,
 }));
 
-afterEach(() => { cleanup(); database.visibility = {}; database.error = null; database.missingRow = false; database.activeSession = "2028"; });
+afterEach(() => { cleanup(); localStorage.clear(); database.visibility = {}; database.error = null; database.missingRow = false; database.activeSession = "2028"; });
 
 function DateHarness() {
   const [value, setValue] = useState<DateParts>({ day: "", month: "", year: "" });

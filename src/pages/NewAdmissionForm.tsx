@@ -5,8 +5,9 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { CheckCircle2, Upload, ArrowLeft, FileCheck2, Loader2, ImagePlus, LockKeyhole, Camera } from "lucide-react";
+import { CheckCircle2, Upload, ArrowLeft, FileCheck2, Loader2, ImagePlus, LockKeyhole, Camera, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
@@ -22,6 +23,7 @@ import { useActiveSession } from "@/lib/active-session";
 import LockedSession from "@/components/LockedSession";
 import DateOfBirthInput from "@/components/DateOfBirthInput";
 import { datePartsToISO, type DateParts } from "@/lib/date-entry";
+import { clearAdmissionDraft, emptyAdmissionDraft, isDraftField, loadAdmissionDraft, saveAdmissionDraft } from "@/lib/admission-draft";
 import { isAdmissionFieldVisible, readAdmissionVisibility } from "@/lib/admission-field-visibility";
 
 const NewAdmissionForm = () => {
@@ -53,12 +55,92 @@ const NewAdmissionForm = () => {
     | null
   >(null);
 
+  // The draft lives in a ref so typing never re-renders the form (keeps the phone keyboard open).
+  const draftRef = useRef(emptyAdmissionDraft());
+  const draftOwnerRef = useRef<string | null>(null);
+  const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearButtonRef = useRef<HTMLButtonElement>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [formKey, setFormKey] = useState(0);
+
+  const cancelDraftSave = () => {
+    if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = null;
+  };
+  const flushDraft = () => {
+    if (!draftTimerRef.current) return; // nothing changed since the last write
+    cancelDraftSave();
+    if (draftOwnerRef.current) saveAdmissionDraft(draftOwnerRef.current, draftRef.current);
+  };
+  const scheduleDraftSave = () => {
+    if (!draftOwnerRef.current) return;
+    cancelDraftSave();
+    draftTimerRef.current = setTimeout(flushDraft, 400);
+  };
+  const recordField = (name: string, value: string) => {
+    if (!isDraftField(name)) return;
+    draftRef.current.fields[name] = value;
+    scheduleDraftSave();
+  };
+  const savedValue = (name: string) => draftRef.current.fields[name] ?? "";
+
+  useEffect(() => {
+    const flushWhenHidden = () => { if (document.visibilityState === "hidden") flushDraft(); };
+    window.addEventListener("pagehide", flushDraft);
+    document.addEventListener("visibilitychange", flushWhenHidden);
+    return () => {
+      window.removeEventListener("pagehide", flushDraft);
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      flushDraft();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const draft = draftRef.current;
+    if (draft.dob === dob && draft.desiredClass === desiredClass && draft.sex === sex && draft.religion === religion && draft.sameAddress === sameAddress) return;
+    draftRef.current = { ...draft, dob, desiredClass, sex, religion, sameAddress };
+    scheduleDraftSave();
+  }, [dob, desiredClass, sex, religion, sameAddress]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const clearForm = () => {
+    if (loading) return;
+    cancelDraftSave();
+    if (userId) clearAdmissionDraft(userId);
+    const empty = emptyAdmissionDraft();
+    draftRef.current = empty;
+    setDob(empty.dob);
+    setDesiredClass(empty.desiredClass);
+    setSex(empty.sex);
+    setReligion(empty.religion);
+    setSameAddress(empty.sameAddress);
+    setPhoto(null);
+    setPhotoPreview((previous) => { if (previous) URL.revokeObjectURL(previous); return ""; });
+    setAadharDoc(null);
+    setBirthCert(null);
+    setGuardianSig(null);
+    setDraftRestored(false);
+    setFormKey((key) => key + 1); // rebuild the typing boxes empty
+    toast({ title: "Form cleared", description: "You can start filling in the form again." });
+  };
+
   useEffect(() => {
     let active = true;
     const checkAuth = async () => {
       const { data: { session: authSession } } = await supabase.auth.getSession();
       if (!active) return;
       if (!authSession) { navigate("/student/login"); return; }
+      const draft = loadAdmissionDraft(authSession.user.id);
+      draftOwnerRef.current = authSession.user.id;
+      if (draft) {
+        draftRef.current = draft;
+        setDob(draft.dob);
+        setDesiredClass(draft.desiredClass);
+        setSex(draft.sex);
+        setReligion(draft.religion);
+        setSameAddress(draft.sameAddress);
+        setDraftRestored(true);
+      }
       setUserId(authSession.user.id);
       setFormFilledBy(getAccountFullName(authSession.user));
       const role = await checkUserRole(authSession.user.id);
@@ -203,11 +285,14 @@ const NewAdmissionForm = () => {
         last_institution: get("last_institution"),
         form_filled_by: get("form_filled_by"),
         landmark: get("landmark"),
+        desired_class: desiredClass,
+        sex,
+        religion,
       });
 
       if (!validationResult.success) {
         const firstError = validationResult.error.errors[0];
-        toast({ title: "Validation Error", description: `${firstError.path.join(".")}: ${firstError.message}`, variant: "destructive" });
+        toast({ title: "Validation Error", description: firstError.message.endsWith("is required") ? firstError.message : `${firstError.path.join(".")}: ${firstError.message}`, variant: "destructive" });
         await cleanupUploads(uploaded);
         return;
       }
@@ -293,6 +378,9 @@ const NewAdmissionForm = () => {
         .single();
       if (error) throw error;
       if (!inserted?.id || !inserted?.application_id) throw new Error("The application could not be saved. Please try again.");
+      cancelDraftSave();
+      draftOwnerRef.current = null; // submitted: nothing may write this draft again
+      clearAdmissionDraft(userId);
       setAppId(inserted.application_id);
       setSubmitted(true);
     } catch (err: unknown) {
@@ -303,6 +391,11 @@ const NewAdmissionForm = () => {
       submittingRef.current = false;
       setLoading(false);
     }
+  };
+
+  const handleFormChange = (e: React.FormEvent<HTMLFormElement>) => {
+    const { name, value } = e.target as HTMLInputElement;
+    if (name) recordField(name, value);
   };
 
   const backPath = isAdmin ? "/admin/dashboard" : "/student/dashboard";
@@ -352,9 +445,15 @@ const NewAdmissionForm = () => {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} autoComplete="off" noValidate className="mx-auto w-full min-w-0 max-w-3xl space-y-6 px-0 py-8 sm:px-4 md:px-6">
+      <form key={formKey} onSubmit={handleSubmit} onChange={handleFormChange} autoComplete="off" noValidate className="mx-auto w-full min-w-0 max-w-3xl space-y-6 px-0 py-8 sm:px-4 md:px-6">
         <div className="rounded-xl border bg-card p-4 shadow-sm">
-          <p className="text-sm font-semibold text-primary">Application progress</p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold text-primary">Application progress</p>
+            <Button ref={clearButtonRef} type="button" variant="outline" className="min-h-11 shrink-0 gap-2" disabled={loading} onClick={() => setClearOpen(true)}>
+              <RotateCcw className="h-4 w-4" /> Clear Form
+            </Button>
+          </div>
+          {draftRestored && <p role="status" className="mt-3 rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary">Your saved details were restored. Please add the photo, documents and signature again.</p>}
           <div className="mt-3 grid grid-cols-4 gap-2 text-center text-xs">
             {["Choose session", "Your details", "Documents", "Submit"].map((step, index) => <div key={step} className="space-y-1"><span className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full font-bold ${index === 0 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{index + 1}</span><span className={index === 0 ? "font-medium text-primary" : "text-muted-foreground"}>{step}</span></div>)}
           </div>
@@ -387,8 +486,8 @@ const NewAdmissionForm = () => {
         {/* Basic Info */}
         <SectionCard title="Basic Information">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="Full Name of the Student" name="full_name" required className="md:col-span-2" />
-            <FormField label="Father's Name" name="father_name" required className="md:col-span-2" />
+            <FormField label="Full Name of the Student" name="full_name" defaultValue={savedValue("full_name")} required className="md:col-span-2" />
+            <FormField label="Father's Name" name="father_name" defaultValue={savedValue("father_name")} required className="md:col-span-2" />
           </div>
         </SectionCard>
 
@@ -403,12 +502,14 @@ const NewAdmissionForm = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
             <VillageCombobox
               name="present_vill"
+              initialValue={savedValue("present_vill")}
+              onValueChange={(value) => recordField("present_vill", value)}
               onAutoFill={(fields) => {
                 const form = document.querySelector("form");
                 if (!form) return;
                 const setField = (fieldName: string, val: string) => {
                   const el = form.querySelector(`[name="${fieldName}"]`) as HTMLInputElement | null;
-                  if (el && document.activeElement !== el) el.value = val;
+                  if (el && document.activeElement !== el) { el.value = val; recordField(fieldName, val); }
                 };
                 setField("present_po", fields.po);
                 setField("present_ps", fields.ps);
@@ -417,11 +518,11 @@ const NewAdmissionForm = () => {
                 setField("present_state", fields.state);
               }}
             />
-            <FormField label="Post Office" name="present_po" />
-            <FormField label="Police Station" name="present_ps" />
-            <FormField label="District" name="present_dist" />
-            <FormField label="PIN Code" name="present_pin" />
-            <FormField label="State" name="present_state" />
+            <FormField label="Post Office" name="present_po" defaultValue={savedValue("present_po")} />
+            <FormField label="Police Station" name="present_ps" defaultValue={savedValue("present_ps")} />
+            <FormField label="District" name="present_dist" defaultValue={savedValue("present_dist")} />
+            <FormField label="PIN Code" name="present_pin" defaultValue={savedValue("present_pin")} />
+            <FormField label="State" name="present_state" defaultValue={savedValue("present_state")} />
           </div>
           <div className="flex items-center gap-2 mb-3">
             <Checkbox id="same_addr" checked={sameAddress} onCheckedChange={(v) => setSameAddress(!!v)} />
@@ -431,19 +532,19 @@ const NewAdmissionForm = () => {
             <>
               <h4 className="font-medium text-sm text-primary mb-2">Permanent Address</h4>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
-                <FormField label="Village" name="permanent_vill" />
-                <FormField label="Post Office" name="permanent_po" />
-                <FormField label="Police Station" name="permanent_ps" />
-                <FormField label="District" name="permanent_dist" />
-                <FormField label="PIN Code" name="permanent_pin" />
-                <FormField label="State" name="permanent_state" />
+                <FormField label="Village" name="permanent_vill" defaultValue={savedValue("permanent_vill")} />
+                <FormField label="Post Office" name="permanent_po" defaultValue={savedValue("permanent_po")} />
+                <FormField label="Police Station" name="permanent_ps" defaultValue={savedValue("permanent_ps")} />
+                <FormField label="District" name="permanent_dist" defaultValue={savedValue("permanent_dist")} />
+                <FormField label="PIN Code" name="permanent_pin" defaultValue={savedValue("permanent_pin")} />
+                <FormField label="State" name="permanent_state" defaultValue={savedValue("permanent_state")} />
               </div>
             </>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="Phone Number" name="mobile_no" required type="tel" />
-            <FormField label="WhatsApp Number" name="whatsapp_no" type="tel" />
-            <FormField label="Landmark" name="landmark" className="md:col-span-2" />
+            <FormField label="Phone Number" name="mobile_no" defaultValue={savedValue("mobile_no")} required type="tel" />
+            <FormField label="WhatsApp Number" name="whatsapp_no" defaultValue={savedValue("whatsapp_no")} type="tel" />
+            <FormField label="Landmark" name="landmark" defaultValue={savedValue("landmark")} required className="md:col-span-2" />
           </div>
         </SectionCard>
 
@@ -457,18 +558,18 @@ const NewAdmissionForm = () => {
               <Label>Nationality</Label>
               <Input value="INDIAN" readOnly className="bg-muted" />
             </div>
-            {fieldVisible("aadhar_no") && <FormField label="Student Aadhar Card No" name="aadhar_no" />}
-            {fieldVisible("health_issue") && <FormField label="Health Issue (if any)" name="health_issue" />}
-            {fieldVisible("name_bengali") && <FormField label="Name in Bengali" name="name_bengali" />}
-            <FormField label="Mother's Name" name="mother_name" required />
-            {fieldVisible("mother_occupation") && <FormField label="Mother's Occupation" name="mother_occupation" />}
-            {fieldVisible("mother_qualification") && <FormField label="Mother's Qualification" name="mother_qualification" />}
-            {fieldVisible("father_occupation") && <FormField label="Father's Occupation" name="father_occupation" />}
-            {fieldVisible("father_qualification") && <FormField label="Father's Qualification" name="father_qualification" />}
-            {fieldVisible("guardian_name") && <FormField label="Guardian Name" name="guardian_name" />}
-            {fieldVisible("guardian_relation") && <FormField label="Relation with Student" name="guardian_relation" />}
-            {fieldVisible("last_attended_class") && <FormField label="Last Attended Class" name="last_attended_class" />}
-            {fieldVisible("last_institution") && <FormField label="Last Attended Institution" name="last_institution" className="md:col-span-2" />}
+            {fieldVisible("aadhar_no") && <FormField label="Student Aadhar Card No" name="aadhar_no" defaultValue={savedValue("aadhar_no")} />}
+            {fieldVisible("health_issue") && <FormField label="Health Issue (if any)" name="health_issue" defaultValue={savedValue("health_issue")} />}
+            {fieldVisible("name_bengali") && <FormField label="Name in Bengali" name="name_bengali" defaultValue={savedValue("name_bengali")} />}
+            <FormField label="Mother's Name" name="mother_name" defaultValue={savedValue("mother_name")} required />
+            {fieldVisible("mother_occupation") && <FormField label="Mother's Occupation" name="mother_occupation" defaultValue={savedValue("mother_occupation")} />}
+            {fieldVisible("mother_qualification") && <FormField label="Mother's Qualification" name="mother_qualification" defaultValue={savedValue("mother_qualification")} />}
+            {fieldVisible("father_occupation") && <FormField label="Father's Occupation" name="father_occupation" defaultValue={savedValue("father_occupation")} />}
+            {fieldVisible("father_qualification") && <FormField label="Father's Qualification" name="father_qualification" defaultValue={savedValue("father_qualification")} />}
+            {fieldVisible("guardian_name") && <FormField label="Guardian Name" name="guardian_name" defaultValue={savedValue("guardian_name")} />}
+            {fieldVisible("guardian_relation") && <FormField label="Relation with Student" name="guardian_relation" defaultValue={savedValue("guardian_relation")} />}
+            {fieldVisible("last_attended_class") && <FormField label="Last Attended Class" name="last_attended_class" defaultValue={savedValue("last_attended_class")} />}
+            {fieldVisible("last_institution") && <FormField label="Last Attended Institution" name="last_institution" defaultValue={savedValue("last_institution")} className="md:col-span-2" />}
           </div>
         </SectionCard>
 
@@ -482,11 +583,11 @@ const NewAdmissionForm = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Monthly Fees (₹)</Label>
-              <Input name="monthly_fees" readOnly={!isAdmin} className={!isAdmin ? "bg-muted" : ""} placeholder={!isAdmin ? "Set by admin" : "Enter amount"} />
+              <Input name="monthly_fees" defaultValue={savedValue("monthly_fees")} readOnly={!isAdmin} className={!isAdmin ? "bg-muted" : ""} placeholder={!isAdmin ? "Set by admin" : "Enter amount"} />
             </div>
             <div className="space-y-2">
               <Label>Admission Fee (₹)</Label>
-              <Input name="admission_fee" readOnly={!isAdmin} className={!isAdmin ? "bg-muted" : ""} placeholder={!isAdmin ? "Set by admin" : "Enter amount"} />
+              <Input name="admission_fee" defaultValue={savedValue("admission_fee")} readOnly={!isAdmin} className={!isAdmin ? "bg-muted" : ""} placeholder={!isAdmin ? "Set by admin" : "Enter amount"} />
             </div>
           </div>
           {!isAdmin && <p className="text-xs text-muted-foreground mt-2">Fee fields are managed by the administration.</p>}
@@ -522,6 +623,21 @@ const NewAdmissionForm = () => {
           {loading ? "Submitting..." : "Submit Application"}
         </Button>
       </form>
+      <AlertDialog open={clearOpen} onOpenChange={setClearOpen}>
+        <AlertDialogContent
+          className="w-[calc(100vw-2rem)] rounded-lg"
+          onCloseAutoFocus={(event) => { event.preventDefault(); clearButtonRef.current?.focus({ preventScroll: true }); }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear Form</AlertDialogTitle>
+            <AlertDialogDescription>Are you sure you want to clear the form? All entered draft details will be reset.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={clearForm}>Yes, clear form</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {cameraTarget && (
         <CameraCaptureDialog
           mode={cameraTarget.kind === "photo" ? "photo" : cameraTarget.mode}
@@ -577,21 +693,25 @@ const SectionCard = ({ title, required, children }: { title: string; required?: 
   </Card>
 );
 
-const FormField = ({ label, name, required, type = "text", className = "" }: { label: string; name: string; required?: boolean; type?: string; className?: string }) => (
-  <div className={cn("min-w-0 space-y-2", className)}>
-    <Label htmlFor={name}>{label} {required && <span className="text-destructive">*</span>}</Label>
-    <Input
-      id={name}
-      name={name}
-      type={type}
-      inputMode={type === "tel" ? "tel" : undefined}
-      autoComplete="off"
-      autoCorrect="off"
-      spellCheck={false}
-      required={required}
-    />
-  </div>
-);
+const FormField = ({ label, name, required, type = "text", className = "", defaultValue = "" }: { label: string; name: string; required?: boolean; type?: string; className?: string; defaultValue?: string }) => {
+  const [initialValue] = useState(defaultValue); // fixed per mount, so a re-render never touches the box being typed in
+  return (
+    <div className={cn("min-w-0 space-y-2", className)}>
+      <Label htmlFor={name}>{label} {required && <span className="text-destructive">*</span>}</Label>
+      <Input
+        id={name}
+        name={name}
+        type={type}
+        defaultValue={initialValue}
+        inputMode={type === "tel" ? "tel" : undefined}
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        required={required}
+      />
+    </div>
+  );
+};
 
 const SelectField = ({ label, value, onValueChange, options, required }: { label: string; value: string; onValueChange: (v: string) => void; options: string[]; required?: boolean }) => (
   <div className="space-y-2">
@@ -614,11 +734,12 @@ const ADDRESS_MAP: Record<string, { po: string; ps: string; dist: string; pin: s
   "Antardwipa": { po: "Bhasaipaikar", ps: "Samserganj", dist: "Murshidabad", pin: "742202", state: "West Bengal" },
 };
 
-const VillageCombobox = ({ name, onAutoFill }: { name: string; onAutoFill: (fields: { po: string; ps: string; dist: string; pin: string; state: string }) => void }) => {
-  const [value, setValue] = useState("");
+const VillageCombobox = ({ name, initialValue, onValueChange, onAutoFill }: { name: string; initialValue: string; onValueChange: (value: string) => void; onAutoFill: (fields: { po: string; ps: string; dist: string; pin: string; state: string }) => void }) => {
+  const [value, setValue] = useState(initialValue);
   const handleChange = (val: string) => {
     // Store 100% raw input value during typing; never trim or mutate on keystroke.
     setValue(val);
+    onValueChange(val);
     const match = ADDRESS_MAP[val];
     if (match) onAutoFill(match);
   };

@@ -37,7 +37,10 @@ export const admissionFormSchema = z.object({
   last_attended_class: optionalText,
   last_institution: optionalText,
   form_filled_by: nameField,
-  landmark: optionalText,
+  landmark: z.string().trim().min(1, "Landmark is required").max(200, "Too long"),
+  desired_class: z.string().min(1, "Class is required"),
+  sex: z.string().min(1, "Sex is required"),
+  religion: z.string().min(1, "Religion is required"),
 });
 
 export const admissionTestSchema = z.object({
